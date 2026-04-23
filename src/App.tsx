@@ -57,7 +57,8 @@ import {
   Moon,
   MapPin,
   MoreHorizontal,
-  AlertTriangle
+  AlertTriangle,
+  Laptop
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -74,7 +75,7 @@ interface WorkOrder {
   ticketNo: string;
   sn: string;
   title: string;
-  status: 'pending' | 'unstarted' | 'processing' | 'suspended' | 'completed';
+  status: 'pending' | 'unstarted' | 'processing' | 'suspended' | 'completed' | 'confirming';
   priority: 'high' | 'medium' | 'low';
   time: string;
   type: string;
@@ -359,6 +360,50 @@ const MOCK_ORDERS: WorkOrder[] = [
     operationDetails: '1. 设备加电\n2. 基础配置导入\n3. 业务链路测试',
     remarks: '核心节点，需双人操作'
   },
+  { 
+    id: 'WO-20240328-10', 
+    ticketNo: '056789', 
+    sn: 'SN-887766', 
+    title: '存储阵列扩容验收', 
+    status: 'confirming', 
+    priority: 'medium', 
+    time: '09:50', 
+    type: '扩容', 
+    staff: '张三', 
+    creator: '刘主管', 
+    dataCenter: '北京二区',
+    expectedTime: '2024-03-30 18:00',
+    deviceCount: 3,
+    responsiblePerson: '张三',
+    outsourcingRequester: '李四',
+    operationObjects: [
+      { category: '存储', package: '高性能型', model: 'NetApp AFF A400', quantity: 3 }
+    ],
+    operationDetails: '1. 磁盘组扩容\n2. 数据迁移验证\n3. 性能基线测试',
+    remarks: '扩容已完成，等待主管确认'
+  },
+  { 
+    id: 'WO-20240328-11', 
+    ticketNo: '067890', 
+    sn: 'SN-776655', 
+    title: 'UPS电池更换完成确认', 
+    status: 'confirming', 
+    priority: 'high', 
+    time: '13:20', 
+    type: '维修', 
+    staff: '赵六', 
+    creator: '孙主管', 
+    dataCenter: '上海一区',
+    expectedTime: '2024-03-29 16:00',
+    deviceCount: 2,
+    responsiblePerson: '赵六',
+    outsourcingRequester: '无',
+    operationObjects: [
+      { category: 'UPS', package: '在线式', model: 'Eaton 9PX', quantity: 2 }
+    ],
+    operationDetails: '1. 旧电池拆卸\n2. 新电池安装\n3. 放电测试',
+    remarks: '电池更换完毕，请确认验收'
+  },
 ];
 
 const MOCK_ALERTS: Alert[] = [
@@ -386,13 +431,15 @@ const StatusBadge = ({ status }: { status: WorkOrder['status'] }) => {
     processing: 'bg-blue-50 text-blue-600 border-blue-100',
     suspended: 'bg-rose-50 text-rose-600 border-rose-100',
     completed: 'bg-emerald-50 text-emerald-600 border-emerald-100',
+    confirming: 'bg-purple-50 text-purple-600 border-purple-100',
   };
   const labels = { 
     pending: '待分配', 
     unstarted: '未开始', 
     processing: '已开始', 
     suspended: '挂起', 
-    completed: '已完成' 
+    completed: '已完成',
+    confirming: '待确认' 
   };
   return (
     <span className={`text-[10px] px-1.5 py-0.5 rounded-md border font-medium ${styles[status]}`}>
@@ -821,8 +868,13 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
   const [showMoreDuty, setShowMoreDuty] = useState(false);
   const [selectedDutyTeam, setSelectedDutyTeam] = useState(0);
   const [scheduleView, setScheduleView] = useState<'week' | 'day' | 'month'>('day');
+  const [showScheduleMore, setShowScheduleMore] = useState(false);
+    const [selectedScheduleDay, setSelectedScheduleDay] = useState<Date | null>(null);
   const [selectedMessage, setSelectedMessage] = useState<{ title: string; content: string; time: string; type: string } | null>(null);
   const [messageCategory, setMessageCategory] = useState<'ticket' | 'system'>('ticket');
+  const [messageSearchKeyword, setMessageSearchKeyword] = useState('');
+  const [messageTimeFilter, setMessageTimeFilter] = useState<string>('all');
+  const [showMessageTimeFilter, setShowMessageTimeFilter] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState({ ticket: true, system: false });
   const [myTools, setMyTools] = useState<typeof TOOLS>([]);
   const [ticketSearch, setTicketSearch] = useState('');
@@ -849,6 +901,9 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
   const [showNetParts, setShowNetParts] = useState(false);
   const [showOfflineCheck, setShowOfflineCheck] = useState(false);
   const [showCheckInRecords, setShowCheckInRecords] = useState(false);
+  const [showLoginDevices, setShowLoginDevices] = useState(false);
+  const [checkInDateFilter, setCheckInDateFilter] = useState<string>('all');
+  const [showCheckInDatePicker, setShowCheckInDatePicker] = useState(false);
   const [checkInExpandedId, setCheckInExpandedId] = useState<number | null>(null);
   const [roomEntrySearch, setRoomEntrySearch] = useState('');
   const [roomEntryDate, setRoomEntryDate] = useState('');
@@ -877,6 +932,7 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
     ? [
         { name: '待分配', statuses: ['pending'] },
         { name: '进行中', statuses: ['unstarted', 'processing', 'suspended'] },
+        { name: '待确认', statuses: ['confirming'] },
         { name: '已完成', statuses: ['completed'] }
       ]
     : [
@@ -1025,10 +1081,16 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
                           <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${isNight ? 'bg-indigo-50 text-indigo-500' : 'bg-amber-50 text-amber-500'}`}>
                             {isNight ? <Moon size={16} /> : <Sun size={16} />}
                           </div>
-                          <div>
-                            <p className="text-[11px] font-bold text-slate-800">刘丽娟  {isNight ? '夜班' : '白班'}</p>
+                          <div className="flex-1">
+                            <p className="text-[11px] font-bold text-slate-800">刘丽娟 {isNight ? '夜班' : '白班'}</p>
                             <p className="text-[9px] text-slate-400">{isNight ? '20:00 - 08:00' : '08:00 - 20:00'}</p>
                           </div>
+                          <button
+                            onClick={() => { setSelectedScheduleDay(null); setShowScheduleMore(true); }}
+                            className="px-2 py-1 text-[9px] font-bold text-emerald-600 bg-emerald-50 rounded-lg hover:bg-emerald-100 transition-all"
+                          >
+                            更多
+                          </button>
                         </div>
                       </div>
                     );
@@ -1056,7 +1118,7 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
                           const shift = shifts[i];
                           const isRest = shift === '休';
                           return (
-                            <div key={i} className={`flex-1 flex flex-col items-center gap-1 py-2 rounded-xl transition-all ${
+                            <div key={i} onClick={() => { setSelectedScheduleDay(d); setShowScheduleMore(true); }} className={`flex-1 flex flex-col items-center gap-1 py-2 rounded-xl transition-all cursor-pointer hover:scale-105 ${
                               isToday ? 'bg-emerald-50 border border-emerald-200' : 'bg-slate-50/50 border border-transparent'
                             }`}>
                               <span className={`text-[9px] font-bold ${isToday ? 'text-emerald-600' : 'text-slate-400'}`}>{dayLabels[i]}</span>
@@ -1113,7 +1175,7 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
                             const isToday = day === today.getDate();
                             const shift = getShift(day);
                             return (
-                              <div key={i} className={`flex flex-col items-center py-0.5 rounded-lg ${
+                              <div key={i} onClick={() => { setSelectedScheduleDay(new Date(year, month, day)); setShowScheduleMore(true); }} className={`flex flex-col items-center py-0.5 rounded-lg cursor-pointer hover:bg-emerald-50/50 transition-all ${
                                 isToday ? 'bg-emerald-50 ring-1 ring-emerald-300' : ''
                               }`}>
                                 <span className={`text-[9px] font-bold ${isToday ? 'text-emerald-700' : 'text-slate-600'}`}>{day}</span>
@@ -1184,6 +1246,65 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
                 exit={{ opacity: 0, y: -5 }}
                 className="space-y-3"
               >
+                {/* Search & Filter Bar */}
+                <div className="flex gap-2 mb-2">
+                  <div className="flex-1 relative">
+                    <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-300" />
+                    <input
+                      type="text"
+                      placeholder="搜索消息..."
+                      value={messageSearchKeyword}
+                      onChange={(e) => setMessageSearchKeyword(e.target.value)}
+                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 rounded-lg text-[10px] text-slate-700 placeholder:text-slate-300 border border-transparent focus:border-emerald-200 focus:bg-white outline-none transition-all"
+                    />
+                  </div>
+                  <div className="relative">
+                    <button
+                      onClick={() => setShowMessageTimeFilter(!showMessageTimeFilter)}
+                      className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
+                        messageTimeFilter !== 'all'
+                          ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
+                          : 'bg-slate-50 text-slate-400 border border-transparent hover:bg-slate-100'
+                      }`}
+                    >
+                      <Clock size={11} />
+                      {messageTimeFilter === 'all' ? '全部时间' : messageTimeFilter === 'today' ? '今天' : messageTimeFilter === 'week' ? '本周' : '本月'}
+                      <ChevronRight size={10} className={`transition-transform ${showMessageTimeFilter ? 'rotate-90' : ''}`} />
+                    </button>
+                    <AnimatePresence>
+                      {showMessageTimeFilter && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -4 }}
+                          className="absolute top-full right-0 mt-1 bg-white rounded-xl border border-slate-100 shadow-lg z-30 overflow-hidden w-24"
+                        >
+                          {[
+                            { key: 'all', label: '全部时间' },
+                            { key: 'today', label: '今天' },
+                            { key: 'week', label: '本周' },
+                            { key: 'month', label: '本月' },
+                          ].map((opt, idx, arr) => (
+                            <button
+                              key={opt.key}
+                              onClick={() => { setMessageTimeFilter(opt.key); setShowMessageTimeFilter(false); }}
+                              className={`w-full px-3 py-2 text-left text-[10px] font-medium transition-all ${
+                                idx < arr.length - 1 ? 'border-b border-slate-50' : ''
+                              } ${
+                                messageTimeFilter === opt.key
+                                  ? 'bg-emerald-50 text-emerald-600 font-bold'
+                                  : 'text-slate-600 hover:bg-slate-50'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                </div>
+
                 {/* Message Categories */}
                 <div className="flex gap-2 mb-3">
                   {[
@@ -1210,14 +1331,44 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
                 </div>
 
                 <div className="divide-y divide-slate-50 mt-1">
-                  {(messageCategory === 'ticket' ? [
-                    { id: 1, type: 'success', title: '工单已指派', content: '您有一个新的工单 [BJ-20240328-001] 待处理', time: '刚刚', unread: true },
-                    { id: 2, type: 'info', title: '工单状态更新', content: '工单 [BJ-20240328-002] 已由主管审批通过', time: '10m', unread: false },
-                    { id: 3, type: 'alert', title: '工单即将超时', content: '工单 [BJ-20240328-003] 距离截止时间仅剩 30 分钟', time: '1h', unread: false },
-                  ] : [
-                    { id: 101, type: 'alert', title: '系统告警', content: '北京三区 BGP 线路出现波动，请关注监控数据', time: '5m', unread: false },
-                    { id: 102, type: 'info', title: '维护通知', content: '本周六凌晨 02:00 核心交换机固件升级', time: '2h', unread: false },
-                  ]).map((msg) => (
+                  {(() => {
+                    const allMessages = messageCategory === 'ticket' ? [
+                      { id: 1, type: 'success', title: '工单已指派', content: '您有一个新的工单 [BJ-20240328-001] 待处理', time: '刚刚', unread: true, date: '2026-04-16' },
+                      { id: 2, type: 'info', title: '工单状态更新', content: '工单 [BJ-20240328-002] 已由主管审批通过', time: '10m', unread: false, date: '2026-04-16' },
+                      { id: 3, type: 'alert', title: '工单即将超时', content: '工单 [BJ-20240328-003] 距离截止时间仅剩 30 分钟', time: '1h', unread: false, date: '2026-04-16' },
+                      { id: 4, type: 'info', title: '工单已完成', content: '工单 [BJ-20240328-004] 已完成，请确认', time: '1d', unread: false, date: '2026-04-15' },
+                      { id: 5, type: 'success', title: '新工单提醒', content: '您被指派了一个紧急工单 [BJ-20240328-005]', time: '3d', unread: false, date: '2026-04-13' },
+                    ] : [
+                      { id: 101, type: 'alert', title: '系统告警', content: '北京三区 BGP 线路出现波动，请关注监控数据', time: '5m', unread: false, date: '2026-04-16' },
+                      { id: 102, type: 'info', title: '维护通知', content: '本周六凌晨 02:00 核心交换机固件升级', time: '2h', unread: false, date: '2026-04-16' },
+                      { id: 103, type: 'alert', title: '服务器CPU过高', content: 'A区机房服务器 CPU 使用率超过 90%', time: '1d', unread: false, date: '2026-04-15' },
+                      { id: 104, type: 'info', title: '系统升级完成', content: 'OMS 系统已于今日凌晨完成 v2.3 版本升级', time: '5d', unread: false, date: '2026-04-11' },
+                    ];
+                    const filteredMessages = allMessages.filter((msg) => {
+                      const matchesSearch = messageSearchKeyword === '' ||
+                        msg.title.toLowerCase().includes(messageSearchKeyword.toLowerCase()) ||
+                        msg.content.toLowerCase().includes(messageSearchKeyword.toLowerCase());
+                      let matchesTime = true;
+                      if (messageTimeFilter === 'today') {
+                        matchesTime = msg.date === '2026-04-16';
+                      } else if (messageTimeFilter === 'week') {
+                        matchesTime = msg.date >= '2026-04-10';
+                      } else if (messageTimeFilter === 'month') {
+                        matchesTime = msg.date >= '2026-04-01';
+                      }
+                      return matchesSearch && matchesTime;
+                    });
+                    if (filteredMessages.length === 0) {
+                      return (
+                        <div className="text-center py-8">
+                          <div className="w-12 h-12 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-2">
+                            <Search size={18} className="text-slate-300" />
+                          </div>
+                          <p className="text-[11px] text-slate-400">未找到匹配的消息</p>
+                        </div>
+                      );
+                    }
+                    return filteredMessages.map((msg) => (
                     <div key={msg.id} onClick={() => setSelectedMessage(msg)} className="flex items-center gap-2.5 py-2.5 first:pt-0 last:pb-0 relative cursor-pointer hover:bg-slate-50 rounded-xl px-1 -mx-1 transition-all">
                       <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                         msg.type === 'alert' ? 'bg-rose-100 text-rose-500' : msg.type === 'success' ? 'bg-emerald-100 text-emerald-500' : 'bg-blue-100 text-blue-500'
@@ -1235,7 +1386,8 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
                         <p className="text-[9px] text-slate-500 truncate">{msg.content}</p>
                       </div>
                     </div>
-                  ))}
+                    ));
+                  })()}
                 </div>
               </motion.div>
             ) : (
@@ -1401,6 +1553,80 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
         </section>
 
       </main>
+
+      {/* Schedule More Bottom Sheet */}
+      <AnimatePresence>
+        {showScheduleMore && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm z-[70] flex items-end"
+            onClick={() => { setShowScheduleMore(false); setSelectedScheduleDay(null); }}
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 30, stiffness: 300 }}
+              className="w-full bg-white rounded-t-[32px] p-5 pb-8 max-h-[70%] overflow-y-auto"
+              onClick={(e: any) => e.stopPropagation()}
+            >
+              <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-[15px] font-bold text-slate-900">{selectedScheduleDay ? `${selectedScheduleDay.getMonth()+1}月${selectedScheduleDay.getDate()}日排班` : '今日排班'}</h3>
+                <button
+                  onClick={() => { setShowScheduleMore(false); setSelectedScheduleDay(null); }}
+                  className="w-7 h-7 bg-slate-50 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 transition-all"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="space-y-2">
+                {(() => {
+                  const scheduleDate = selectedScheduleDay || new Date();
+                  const dow = scheduleDate.getDay();
+                  const dayNum = scheduleDate.getDate();
+                  const allStaff = [
+                    { name: '刘丽娟', role: '高级运维工程师' },
+                    { name: '王春梅', role: '网络运维' },
+                    { name: '秦哲飞', role: 'IDC运维' },
+                    { name: '李星星', role: '公有云资产' },
+                    { name: '刘伟', role: '硬件运维' },
+                  ];
+                  const getPersonShift = (personIdx: number, d: number, dw: number) => {
+                    if (dw === 0 || dw === 6) {
+                      return personIdx % 2 === 0 ? { shift: '休息', time: '-', color: 'bg-slate-50 text-slate-400', icon: null as any } : { shift: '白班', time: '08:00 - 20:00', color: 'bg-amber-50 text-amber-600', icon: Sun };
+                    }
+                    const seed = (personIdx * 7 + d) % 3;
+                    if (seed === 0) return { shift: '白班', time: '08:00 - 20:00', color: 'bg-amber-50 text-amber-600', icon: Sun };
+                    if (seed === 1) return { shift: '夜班', time: '20:00 - 08:00', color: 'bg-indigo-50 text-indigo-600', icon: Moon };
+                    return { shift: '休息', time: '-', color: 'bg-slate-50 text-slate-400', icon: null as any };
+                  };
+                  return allStaff.map((p, idx) => {
+                    const s = getPersonShift(idx, dayNum, dow);
+                    return { ...p, ...s };
+                  });
+                })().map((person, idx) => (
+                  <div key={idx} className="flex items-center gap-3 p-3 bg-slate-50/50 rounded-xl border border-slate-100/50">
+                    <div className="w-9 h-9 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-600 shrink-0">
+                      <span className="text-[11px] font-bold">{person.name.charAt(0)}</span>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[12px] font-bold text-slate-800">{person.name}</span>
+                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded ${person.color}`}>{person.shift}</span>
+                      </div>
+                      <p className="text-[9px] text-slate-400 mt-0.5">{person.role}</p>
+                    </div>
+                    <span className="text-[9px] text-slate-400 font-mono shrink-0">{person.time}</span>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 
@@ -2230,8 +2456,8 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
           <div className="space-y-2.5">
             <div className="flex bg-slate-100/50 p-1 rounded-xl gap-1">
               {stages.map((stage, idx) => {
-                const isCompletedStaff = userRole === 'staff' && stage.name === '已完成';
-                if (isCompletedStaff && !showCompletedOrders) {
+                const isCompletedHidden = stage.name === '已完成' && !showCompletedOrders;
+                if (isCompletedHidden) {
                   return null;
                 }
                 return (
@@ -2245,7 +2471,7 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
                     ticketStage === idx 
                       ? 'bg-white text-emerald-600 shadow-sm' 
                       : 'text-slate-400 hover:text-slate-600'
-                  } ${isCompletedStaff ? 'opacity-50 flex-none px-3' : ''}`}
+                  } ${(stage.name === '已完成' && !showCompletedOrders) ? 'opacity-50 flex-none px-3' : ''}`}
                 >
                   {stage.name}
                   <span className="ml-1 opacity-50">
@@ -2254,26 +2480,25 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
                 </button>
                 );
               })}
-              {/* Toggle completed visibility for staff */}
-              {userRole === 'staff' && (
-                <button
-                  onClick={() => {
-                    setShowCompletedOrders(!showCompletedOrders);
-                    if (!showCompletedOrders) {
-                      setTicketStage(2);
-                      setTicketSubStage(null);
-                    } else if (ticketStage === 2) {
-                      setTicketStage(0);
-                    }
-                  }}
+              {/* Toggle completed visibility */}
+              <button
+                onClick={() => {
+                  setShowCompletedOrders(!showCompletedOrders);
+                  const completedIdx = stages.findIndex(s => s.name === '已完成');
+                  if (!showCompletedOrders) {
+                    setTicketStage(completedIdx);
+                    setTicketSubStage(null);
+                  } else if (ticketStage === completedIdx) {
+                    setTicketStage(0);
+                  }
+                }}
                   className={`w-7 shrink-0 flex items-center justify-center rounded-lg transition-all ${
                     showCompletedOrders ? 'bg-white text-emerald-500 shadow-sm' : 'text-slate-300 hover:text-slate-400'
                   }`}
-                  title={showCompletedOrders ? '隐藏已完成' : '显示已完成'}
-                >
-                  <MoreHorizontal size={14} />
-                </button>
-              )}
+                title={showCompletedOrders ? '隐藏已完成' : '显示已完成'}
+              >
+                <MoreHorizontal size={14} />
+              </button>
             </div>
 
             {/* Sub-stage Tips for "进行中" */}
@@ -3776,7 +4001,86 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
     { id: 6, date: '2026-04-11', shift: '白班', status: '异常' as const, clockIn: '08:20', clockOut: '20:00', location: 'A区机房入口' },
     { id: 7, date: '2026-04-10', shift: '夜班', status: '正常' as const, clockIn: '19:50', clockOut: '08:05', location: 'C区机房入口' },
     { id: 8, date: '2026-04-09', shift: '白班', status: '正常' as const, clockIn: '07:48', clockOut: '20:02', location: 'A区机房入口' },
+    { id: 9, date: '2026-03-28', shift: '白班', status: '正常' as const, clockIn: '07:52', clockOut: '20:00', location: 'A区机房入口' },
+    { id: 10, date: '2026-03-15', shift: '夜班', status: '正常' as const, clockIn: '19:55', clockOut: '08:02', location: 'B区机房入口' },
+    { id: 11, date: '2026-02-20', shift: '白班', status: '异常' as const, clockIn: '08:15', clockOut: '20:05', location: 'C区机房入口' },
   ];
+
+  const renderLoginDevicesContent = () => {
+    const loginDevices = [
+      { id: 1, name: 'iPhone 15 Pro', type: 'mobile', os: 'iOS 18.2', ip: '192.168.1.105', location: '北京市朝阳区', lastActive: '当前在线', isCurrent: true, loginTime: '2026-04-16 08:12' },
+      { id: 2, name: 'MacBook Pro 14"', type: 'desktop', os: 'macOS 15.3', ip: '10.20.30.45', location: '北京市朝阳区', lastActive: '2小时前', isCurrent: false, loginTime: '2026-04-16 06:30' },
+      { id: 3, name: 'Windows 工作站', type: 'desktop', os: 'Windows 11', ip: '10.20.30.88', location: '北京市海淀区', lastActive: '昨天 17:45', isCurrent: false, loginTime: '2026-04-15 09:00' },
+      { id: 4, name: 'iPad Air', type: 'tablet', os: 'iPadOS 18.2', ip: '192.168.1.112', location: '北京市朝阳区', lastActive: '3天前', isCurrent: false, loginTime: '2026-04-13 20:15' },
+    ];
+    return (
+      <div className="flex-1 flex flex-col bg-slate-50 overflow-hidden">
+        <div className="bg-white px-5 pt-10 pb-4 rounded-b-[32px] shadow-sm border-b border-slate-100 shrink-0">
+          <div className="flex items-center justify-between mb-2">
+            <button
+              onClick={() => setShowLoginDevices(false)}
+              className="w-8 h-8 rounded-xl bg-slate-50 text-slate-400 flex items-center justify-center hover:bg-emerald-50 hover:text-emerald-500 transition-all"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+              <Smartphone size={20} className="text-blue-500" />
+              登录设备
+            </h2>
+            <div className="w-8" />
+          </div>
+
+        </div>
+        <div className="flex-1 overflow-y-auto px-4 mt-3 pb-24 custom-scrollbar space-y-2.5">
+          {loginDevices.map((device) => (
+            <div key={device.id} className={`bg-white rounded-2xl border shadow-sm p-4 ${
+              device.isCurrent ? 'border-emerald-200 ring-1 ring-emerald-100' : 'border-slate-100'
+            }`}>
+              <div className="flex items-start gap-3">
+                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  device.type === 'mobile' ? 'bg-blue-50 text-blue-500' :
+                  device.type === 'tablet' ? 'bg-purple-50 text-purple-500' :
+                  'bg-slate-100 text-slate-500'
+                }`}>
+                  {device.type === 'mobile' ? <Smartphone size={20} /> :
+                   device.type === 'tablet' ? <Smartphone size={20} /> :
+                   <Laptop size={20} />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-[12px] font-bold text-slate-800 truncate">{device.name}</h4>
+                    {device.isCurrent && (
+                      <span className="text-[8px] font-bold bg-emerald-500 text-white px-1.5 py-0.5 rounded-md shrink-0">当前</span>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-slate-400 mt-0.5">{device.os}</p>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 mt-2 pt-2 border-t border-slate-50">
+                    <div className="flex items-center gap-1">
+                      <span className="text-[9px] text-slate-300 font-bold">IP</span>
+                      <span className="text-[10px] text-slate-500 font-mono">{device.ip}</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <MapPin size={9} className="text-slate-300" />
+                      <span className="text-[10px] text-slate-500">{device.location}</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Clock size={9} className="text-slate-300" />
+                      <span className="text-[10px] text-slate-500">{device.loginTime}</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Activity size={9} className={device.isCurrent ? 'text-emerald-400' : 'text-slate-300'} />
+                      <span className={`text-[10px] font-medium ${device.isCurrent ? 'text-emerald-500' : 'text-slate-400'}`}>{device.lastActive}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+          <p className="text-center text-[10px] text-slate-300 mt-3 pb-2">仅显示近30天内登录的设备</p>
+        </div>
+      </div>
+    );
+  };
 
   const renderCheckInRecordsContent = () => (
     <div className="flex-1 flex flex-col bg-slate-50 overflow-hidden">
@@ -3814,7 +4118,71 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
 
       {/* Records List */}
       <div className="flex-1 overflow-y-auto px-4 mt-3 pb-24 custom-scrollbar space-y-2">
-        {CHECK_IN_RECORDS.map((record) => {
+        {/* Date Filter - Dropdown */}
+        <div className="relative mb-1">
+          <button
+            onClick={() => setShowCheckInDatePicker(!showCheckInDatePicker)}
+            className="flex items-center gap-2 px-3 py-2 bg-white rounded-xl border border-slate-100 shadow-sm hover:bg-slate-50 transition-all w-full justify-between"
+          >
+            <div className="flex items-center gap-2">
+              <Calendar size={13} className="text-amber-500" />
+              <span className="text-[11px] font-bold text-slate-700">
+                {checkInDateFilter === 'all' ? '全部时间' : `${checkInDateFilter.split('-')[0]}年${parseInt(checkInDateFilter.split('-')[1])}月`}
+              </span>
+            </div>
+            <ChevronRight size={13} className={`text-slate-300 transition-transform ${showCheckInDatePicker ? 'rotate-90' : ''}`} />
+          </button>
+          <AnimatePresence>
+            {showCheckInDatePicker && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                className="absolute top-full left-0 right-0 mt-1 bg-white rounded-xl border border-slate-100 shadow-lg z-30 overflow-hidden"
+              >
+                {[
+                  { key: 'all', label: '全部时间' },
+                  { key: '2026-04', label: '2026年 4月' },
+                  { key: '2026-03', label: '2026年 3月' },
+                  { key: '2026-02', label: '2026年 2月' },
+                  { key: '2026-01', label: '2026年 1月' },
+                  { key: '2025-12', label: '2025年 12月' },
+                ].map((opt, idx, arr) => (
+                  <button
+                    key={opt.key}
+                    onClick={() => { setCheckInDateFilter(opt.key); setShowCheckInDatePicker(false); }}
+                    className={`w-full px-4 py-2.5 text-left text-[11px] font-medium transition-all flex items-center justify-between ${
+                      idx < arr.length - 1 ? 'border-b border-slate-50' : ''
+                    } ${
+                      checkInDateFilter === opt.key
+                        ? 'bg-amber-50 text-amber-600 font-bold'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {opt.label}
+                    {checkInDateFilter === opt.key && <CheckCircle2 size={13} className="text-amber-500" />}
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+        {(() => {
+          const filteredRecords = CHECK_IN_RECORDS.filter((record) => {
+            if (checkInDateFilter === 'all') return true;
+            return record.date.startsWith(checkInDateFilter);
+          });
+          if (filteredRecords.length === 0) {
+            return (
+              <div className="text-center py-12">
+                <div className="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-3">
+                  <ClipboardCheck size={24} className="text-slate-300" />
+                </div>
+                <p className="text-[12px] text-slate-400">该时间范围暂无签到记录</p>
+              </div>
+            );
+          }
+          return filteredRecords.map((record) => {
           const isExpanded = checkInExpandedId === record.id;
           return (
           <div key={record.id} className={`bg-white rounded-2xl border shadow-sm overflow-hidden ${
@@ -3868,7 +4236,8 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
             )}
           </div>
           );
-        })}
+          });
+        })()}
       </div>
     </div>
   );
@@ -3909,6 +4278,19 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
       {/* Profile Menu */}
       <div className="px-5 mt-8 space-y-4">
         <div className="bg-white rounded-3xl p-2 shadow-sm border border-slate-100 divide-y divide-slate-50">
+          <button onClick={() => setShowLoginDevices(true)} className="w-full flex items-center justify-between p-4 group active:bg-slate-50 transition-colors rounded-2xl">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center">
+                <Smartphone size={18} />
+              </div>
+              <span className="text-xs font-semibold text-slate-700">登录设备</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-slate-400">4台设备</span>
+              <ChevronRight size={16} className="text-slate-300 group-hover:text-slate-400 transition-colors" />
+            </div>
+          </button>
+
           <button onClick={() => setShowCheckInRecords(true)} className="w-full flex items-center justify-between p-4 group active:bg-slate-50 transition-colors rounded-2xl">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center">
@@ -4133,7 +4515,7 @@ const HomePage = ({ onLogout }: { onLogout: () => void }) => {
             exit={{ opacity: 0, x: -10 }}
             className="flex-1 flex flex-col overflow-hidden"
           >
-            {showCheckInRecords ? renderCheckInRecordsContent() : renderProfileContent()}
+            {showLoginDevices ? renderLoginDevicesContent() : showCheckInRecords ? renderCheckInRecordsContent() : renderProfileContent()}
           </motion.div>
         ) : (
           <div className="flex-1 flex items-center justify-center text-slate-300 text-xs italic">
